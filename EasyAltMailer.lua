@@ -280,6 +280,7 @@ local function SetRecipient(name)
     end
     if SendMailFrame:IsVisible() and SendMailFrame.sendMode ~= "reply" then
         SendMailNameEditBox:SetText(name)
+        SendMailNameEditBox:ClearFocus()
     end
 end
 
