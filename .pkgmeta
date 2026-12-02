@@ -1,0 +1,12 @@
+package-as: EasyAltMailer
+# curse-id: <CurseForge project ID>
+
+ignore:
+  - .pkgmeta
+  - .gitignore
+  - .gitattributes
+  - .github
+  - .agents
+  - AGENTS.md
+  - CLAUDE.md
+  - screenshots
