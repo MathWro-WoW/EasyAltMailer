@@ -1,5 +1,5 @@
 package-as: EasyAltMailer
-# curse-id: <CurseForge project ID>
+# curse-id: 1847901
 
 ignore:
   - .pkgmeta
