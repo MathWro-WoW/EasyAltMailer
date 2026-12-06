@@ -2,7 +2,7 @@
 ## AllowLoadGameType: camelot
 ## Title: EasyAltMailer
 ## Notes: Pick alts and favorite recipients beside the mailbox.
-## Version: 1.0.0
+## Version: 1.0.1
 ## SavedVariables: EasyAltMailerDB
 ## Dependencies: Blizzard_AutoCompletePopupList
 ## OptionalDeps: EllesmereUI, EllesmereUIBlizzardSkin
