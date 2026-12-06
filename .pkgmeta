@@ -1,5 +1,4 @@
 package-as: EasyAltMailer
-# curse-id: 1847901
 
 ignore:
   - .pkgmeta
