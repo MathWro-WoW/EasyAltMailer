@@ -2,7 +2,7 @@
 ## AllowLoadGameType: camelot
 ## Title: EasyAltMailer
 ## Notes: Pick alts and favorite recipients beside the mailbox.
-## Version: 1.0.1
+## Version: 1.0.2
 ## X-Curse-Project-ID: 1847901
 ## SavedVariables: EasyAltMailerDB
 ## Dependencies: Blizzard_AutoCompletePopupList
