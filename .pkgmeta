@@ -10,3 +10,4 @@ ignore:
   - AGENTS.md
   - CLAUDE.md
   - screenshots
+  - tests

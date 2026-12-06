@@ -1,8 +1,7 @@
-local addonName = ...
+local addonName, addon = ...
+local Recipients, Autocomplete = addon.Recipients, addon.Autocomplete
 local WIDTH, HEIGHT, GAP = 220, 260, 8
 local ROW_HEIGHT = 22
-local MAX_SUGGESTIONS = 8
-local SUGGESTION_EVENTS = { "PLAYER_TARGET_CHANGED", "GROUP_ROSTER_UPDATE", "GUILD_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE" }
 local INPUT_HINT = "Enter a full name to add a favorite."
 local DRAG_HINT = "Drag the Recipients header to move."
 local NICKNAME_DIALOG = "EASYALTMAILER_NICKNAME"
@@ -19,184 +18,12 @@ local ELLESMERE_BACKDROP = {
     edgeSize = 1,
 }
 
-local db, playerKey
+local db
 local panel, scroll, input, status
 local dragHeader, moving
 local recipientDrag
 local providerSkin, activeSkin
 local appliedStyle
-local suggestions, selectedSuggestion
-local guildSuggestions = {}
-
-local function FullName(unit)
-    local first, surname = (UnitNameUnmodified or UnitName)(unit)
-    if issecretvalue(first) or issecretvalue(surname) or not first or first == UNKNOWNOBJECT then return end
-    if not surname or surname == "" then return first end
-    local tail = " " .. surname
-    return first:sub(-#tail) == tail and first or first .. tail
-end
-
-local function ClassFor(unit)
-    local _, class = UnitClass(unit)
-    if not issecretvalue(class) then return class end
-end
-
-local function IsFullName(name)
-    return name:match("^%S+ %S+$") and not name:find("[%c|]")
-end
-
-local function Suggestion(name, class, source)
-    if not name or not IsFullName(name) then return end
-    local key = strlower(name)
-    if key ~= playerKey then
-        return { text = name, key = key, class = class, source = source }
-    end
-end
-
-local function RefreshGuildSuggestions(requestIfEmpty)
-    wipe(guildSuggestions)
-    if not IsInGuild() then return end
-
-    local count = GetNumGuildMembers()
-    if count == 0 and requestIfEmpty then C_GuildInfo.GuildRoster() end
-    for i = 1, count do
-        local name, _, _, _, _, _, _, _, _, _, class = GetGuildRosterInfo(i)
-        if not issecretvalue(name) and name then
-            if issecretvalue(class) then class = nil end
-            local entry = Suggestion(Ambiguate(name, "mail"), class, "Guild")
-            if entry then guildSuggestions[#guildSuggestions + 1] = entry end
-        end
-    end
-    table.sort(guildSuggestions, function(a, b) return a.key < b.key end)
-end
-
-local function DisplaySuggestion(entry)
-    return entry.text, entry.source
-end
-
-local function RefreshSuggestions()
-    if selectedSuggestion or not input:HasFocus() then return end
-    local query = strlower(strtrim(input:GetText()):gsub("%s+", " "))
-    local seen, results, count = {}, {}, 0
-    local function Include(entry)
-        if not entry or seen[entry.key] or db.favorites[entry.key] or not entry.key:find(query, 1, true) then return end
-        seen[entry.key] = true
-        count = count + 1
-        if count <= MAX_SUGGESTIONS then results[count] = entry end
-    end
-
-    local isPlayer = UnitIsPlayer("target")
-    if not issecretvalue(isPlayer) and isPlayer then
-        Include(Suggestion(FullName("target"), ClassFor("target"), "Target"))
-    end
-    if not IsInRaid() then
-        for i = 1, GetNumSubgroupMembers() do
-            local unit = "party" .. i
-            Include(Suggestion(FullName(unit), ClassFor(unit), "Party"))
-        end
-    end
-    for _, entry in ipairs(guildSuggestions) do Include(entry) end
-
-    suggestions:SetResults(count, results, DisplaySuggestion)
-    if count > 0 then
-        suggestions:ClearAllPoints()
-        if input:GetBottom() >= suggestions:GetHeight() + 8 then
-            suggestions:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -4)
-        else
-            suggestions:SetPoint("BOTTOMLEFT", input, "TOPLEFT", 0, 4)
-        end
-        suggestions:HighlightResult(1)
-    end
-end
-
-local function SetupSuggestions()
-    suggestions = CreateFrame("Frame", nil, panel, "AutoCompletePopupListTemplate")
-    suggestions.maximumEntries = MAX_SUGGESTIONS
-    suggestions:SetWidth(WIDTH - 36)
-    suggestions:SetFrameStrata("DIALOG")
-    suggestions:SetClampedToScreen(true)
-    suggestions:Hide()
-    -- Let the result receive its click before the edit box loses focus.
-    EventRegistry:RegisterCallback("UI.QueryStickyFocusFrames", function(popup, request)
-        if input:HasFocus() then request:AddFrame(popup) end
-    end, suggestions)
-    suggestions:SetSelectResultCallback(function(entry)
-        selectedSuggestion = entry
-        input:SetText(entry.text)
-        input:SetCursorPosition(#entry.text)
-        suggestions:ClearResults()
-    end)
-    suggestions:SetScript("OnEvent", function(_, event, unit)
-        if event == "GUILD_ROSTER_UPDATE" then
-            RefreshGuildSuggestions(false)
-        elseif event == "PLAYER_GUILD_UPDATE" then
-            if unit and unit ~= "player" then return end
-            RefreshGuildSuggestions(true)
-        end
-        RefreshSuggestions()
-    end)
-    input:SetAltArrowKeyMode(false)
-    input:SetScript("OnEditFocusGained", function()
-        for _, event in ipairs(SUGGESTION_EVENTS) do suggestions:RegisterEvent(event) end
-        RefreshGuildSuggestions(true)
-        RefreshSuggestions()
-    end)
-    input:SetScript("OnEditFocusLost", function()
-        suggestions:ClearResults()
-        for _, event in ipairs(SUGGESTION_EVENTS) do suggestions:UnregisterEvent(event) end
-        wipe(guildSuggestions)
-    end)
-    input:SetScript("OnTextChanged", function(_, userInput)
-        if not userInput then return end
-        selectedSuggestion = nil
-        RefreshSuggestions()
-    end)
-    input:SetScript("OnArrowPressed", function(_, key)
-        if not suggestions:IsShown() then return end
-        if key == "UP" then
-            suggestions:CycleHighlightedResultUp()
-        elseif key == "DOWN" then
-            suggestions:CycleHighlightedResultDown()
-        end
-    end)
-    input:SetScript("OnTabPressed", function()
-        if suggestions:IsShown() then suggestions:SelectHighlightedResult() end
-    end)
-end
-
-local function RecordPlayer()
-    local name = FullName("player")
-    if not name then return end
-    playerKey = strlower(name)
-    local alt = db.alts[playerKey] or {}
-    alt.name = name
-    alt.class = ClassFor("player") or alt.class
-    db.alts[playerKey] = alt
-end
-
-local function OrderedKeys(group)
-    local sorted = {}
-    for key in pairs(group) do sorted[#sorted + 1] = key end
-    table.sort(sorted, function(a, b)
-        local aOrder, bOrder = group[a].order or math.huge, group[b].order or math.huge
-        if aOrder ~= bOrder then return aOrder < bOrder end
-        return a < b
-    end)
-    return sorted
-end
-
-local function IsListed(key, entry, favorite)
-    return key ~= playerKey and not entry.removed and (favorite or not db.favorites[key])
-end
-
-local function AppendGroup(rows, group, favorite)
-    for _, key in ipairs(OrderedKeys(group)) do
-        local entry = group[key]
-        if IsListed(key, entry, favorite) then
-            rows[#rows + 1] = { key = key, entry = entry, favorite = favorite }
-        end
-    end
-end
 
 local function CancelRecipientDrag()
     if recipientDrag:GetDragging() then
@@ -207,26 +34,7 @@ end
 
 local function RenderList()
     CancelRecipientDrag()
-    local hasFavorites = false
-    for key, entry in pairs(db.favorites) do
-        if IsListed(key, entry, true) then
-            hasFavorites = true
-            break
-        end
-    end
-
-    local rows = { { heading = "Alts", section = "alts" } }
-    if not db.collapsed.alts then
-        AppendGroup(rows, db.alts, false)
-        if #rows == 1 then
-            rows[2] = { note = hasFavorites and "No alts listed" or "Log into an alt to list it here." }
-        end
-    end
-    if hasFavorites then
-        rows[#rows + 1] = { heading = "Favorites", section = "favorites", favorite = true }
-        if not db.collapsed.favorites then AppendGroup(rows, db.favorites, true) end
-    end
-    scroll:SetDataProvider(CreateDataProvider(rows), ScrollBoxConstants.RetainScrollPosition)
+    scroll:SetDataProvider(CreateDataProvider(Recipients.BuildRows()), ScrollBoxConstants.RetainScrollPosition)
 end
 
 StaticPopupDialogs[NICKNAME_DIALOG] = {
@@ -239,15 +47,13 @@ StaticPopupDialogs[NICKNAME_DIALOG] = {
     hideOnEscape = 1,
     OnShow = function(dialog, item)
         local box = dialog:GetEditBox()
-        box:SetText(db.nicknames[item.key] or "")
+        box:SetText(Recipients.GetNickname(item.key) or "")
         box:SetFocus()
         box:HighlightText()
     end,
     OnAccept = function(dialog, item)
-        local group = item.favorite and db.favorites or db.alts
-        if not MailFrame:IsVisible() or group[item.key] ~= item.entry or item.entry.removed then return end
-        local nickname = strtrim((dialog:GetEditBox():GetText():gsub("%c", " ")))
-        db.nicknames[item.key] = nickname ~= "" and nickname or nil
+        if not MailFrame:IsVisible() or not Recipients.IsCurrent(item) then return end
+        Recipients.SetNickname(item.key, dialog:GetEditBox():GetText())
         RenderList()
     end,
     EditBoxOnEnterPressed = function(box)
@@ -263,11 +69,7 @@ StaticPopupDialogs[CLEAR_DIALOG] = {
     hideOnEscape = 1,
     OnAccept = function()
         if not MailFrame:IsVisible() then return end
-        for key in pairs(db.favorites) do
-            local alt = db.alts[key]
-            if not alt or alt.removed then db.nicknames[key] = nil end
-        end
-        wipe(db.favorites)
+        Recipients.ClearFavorites()
         RenderList()
     end,
 }
@@ -289,7 +91,7 @@ local function AssignClass(owner, entry)
         menu:CreateTitle("Favorite class")
         local function IsSelected(class) return (entry.override or false) == class end
         local function SetClass(class)
-            entry.override = class or nil
+            Recipients.SetClass(entry, class)
             RenderList()
         end
         menu:CreateRadio("Automatic", IsSelected, SetClass, false)
@@ -363,25 +165,13 @@ end
 
 local function SaveRecipientOrder(drop)
     local favorite = drop.sourceData.elementData.favorite
-    local group = favorite and db.favorites or db.alts
-    local slots = {}
-    for position, key in ipairs(OrderedKeys(group)) do
-        local entry = group[key]
-        if IsListed(key, entry, favorite) then
-            slots[#slots + 1] = position
-        else
-            -- A hidden alt keeps its slot when another character reorders the visible names.
-            entry.order = position
-        end
-    end
-
-    local index = 0
+    local keys = {}
     for _, data in drop.dataProvider:Enumerate() do
         if data.entry and data.favorite == favorite then
-            index = index + 1
-            data.entry.order = slots[index]
+            keys[#keys + 1] = data.key
         end
     end
+    Recipients.SaveOrder(favorite, keys)
 end
 
 local function InitializeDragCursor(cursor, source)
@@ -444,7 +234,7 @@ local function InitializeRow(row, data)
             local section = self.section
             if section then
                 if button == "LeftButton" then
-                    db.collapsed[section] = not db.collapsed[section] or nil
+                    Recipients.ToggleSection(section)
                     RenderList()
                 end
                 return
@@ -481,10 +271,7 @@ local function InitializeRow(row, data)
             local item = row.recipient
             if not item then return end
             HideTooltip(self)
-            if item.favorite then db.favorites[item.key] = nil end
-            local alt = db.alts[item.key]
-            if alt then alt.removed = true end
-            db.nicknames[item.key] = nil
+            Recipients.Remove(item)
             RenderList()
         end)
         remove:SetScript("OnEnter", function(self)
@@ -530,10 +317,8 @@ local function InitializeRow(row, data)
     row.noteButton:SetShown(data.entry ~= nil)
     if classic then row.sectionRule:SetShown(data.heading ~= nil) end
     if data.entry then
-        local alt = db.alts[data.key]
-        local class = data.entry.override or (alt and alt.class) or data.entry.class
-        local color = RAID_CLASS_COLORS[class]
-        local nickname = db.nicknames[data.key]
+        local color = RAID_CLASS_COLORS[Recipients.GetClass(data)]
+        local nickname = Recipients.GetNickname(data.key)
         row.label:SetText(nickname and nickname:gsub("|", "||") or data.entry.name)
         if color then
             row.label:SetTextColor(color.r, color.g, color.b)
@@ -541,7 +326,7 @@ local function InitializeRow(row, data)
             row.label:SetTextColor(1, 1, 1)
         end
     elseif data.heading then
-        row.sectionToggle:SetTexture(db.collapsed[data.section]
+        row.sectionToggle:SetTexture(Recipients.IsCollapsed(data.section)
             and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
         row.label:SetText(data.heading)
         row.label:SetTextColor(1, 0.82, 0)
@@ -564,30 +349,18 @@ local function UpdateStatus()
 end
 
 local function AddFavorite()
-    local name = strtrim(input:GetText()):gsub("%s+", " ")
-    if not IsFullName(name) then
+    local name = Recipients.NormalizeName(input:GetText())
+    if not Recipients.IsFullName(name) then
         status:SetText(INPUT_HINT)
         return
     end
     local key = strlower(name)
-    if key == playerKey then
+    if Recipients.IsCurrentPlayer(key) then
         status:SetText("You can't mail your current character.")
         return
     end
-    local favorite = db.favorites[key] or { name = name }
-    local class = selectedSuggestion and selectedSuggestion.key == key and selectedSuggestion.class
-    if not class then
-        local isPlayer = UnitIsPlayer("target")
-        if not issecretvalue(isPlayer) and isPlayer then
-            local target = FullName("target")
-            if target and strlower(target) == key then class = ClassFor("target") end
-        end
-    end
-    favorite.class = class or favorite.class
-    db.favorites[key] = favorite
-    selectedSuggestion = nil
-    input:SetText("")
-    input:ClearFocus()
+    Recipients.AddFavorite(key, name, Autocomplete.GetSelectedClass(key))
+    Autocomplete.Clear()
     UpdateStatus()
     RenderList()
 end
@@ -634,7 +407,7 @@ local function ShowOptions(owner)
             end)
         end
         local clear = menu:CreateButton("Clear All Favorites", function() StaticPopup_Show(CLEAR_DIALOG) end)
-        clear:SetEnabled(next(db.favorites) ~= nil)
+        clear:SetEnabled(Recipients.HasFavorites())
     end)
 end
 
@@ -712,7 +485,7 @@ local function BuildPanel()
     input:SetMaxLetters(77)
     input:SetScript("OnEnterPressed", AddFavorite)
     input:SetScript("OnEscapePressed", input.ClearFocus)
-    SetupSuggestions()
+    Autocomplete.Attach(panel, input, WIDTH - 36)
 
     status = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     status:SetPoint("BOTTOMLEFT", 15, 12)
@@ -793,9 +566,7 @@ events:SetScript("OnEvent", function(self, event, name)
     if event == "PLAYER_LOGIN" then
         EasyAltMailerDB = EasyAltMailerDB or { alts = {}, favorites = {} }
         db = EasyAltMailerDB
-        db.nicknames = db.nicknames or {}
-        db.collapsed = db.collapsed or {}
-        RecordPlayer()
+        Recipients.Initialize(db)
         self:UnregisterEvent(event)
     elseif name ~= "Blizzard_MailFrame" then
         return

@@ -7,4 +7,6 @@
 ## Dependencies: Blizzard_AutoCompletePopupList
 ## OptionalDeps: EllesmereUI, EllesmereUIBlizzardSkin
 
+Recipients.lua
+Autocomplete.lua
 EasyAltMailer.lua
